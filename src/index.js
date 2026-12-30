@@ -1346,7 +1346,7 @@ function renderSetupPageHTML(origin, { initialized, source }) {
     <div id="lockedPane" class="${initialized ? "" : "hidden"}">
       <div class="ok-banner">
         <strong>✓ 该中继已完成安全初始化（密钥已锁定保护）</strong><br>
-        出于安全保护，服务端不会再次明文展示已保存密钥。如需重新生成手机扫码二维码，可在下方输入已备份密钥（纯浏览器本地绘制，绝不发往第三方）。
+        你之前已经部署并初始化过该 Worker。出于安全保护，服务端不会再次明文展示已保存密钥；在下方输入旧密钥即可重新生成配对二维码并一键拉起本机 KIWI。
       </div>
       <div class="field">
         <label>Auth Token（KIWI_AUTH_TOKEN）</label>
@@ -1359,13 +1359,20 @@ function renderSetupPageHTML(origin, { initialized, source }) {
       <div style="margin-top:12px;">
         <button class="btn btn-primary" id="regenBtn">验证连通性并生成配对二维码</button>
       </div>
+      <details>
+        <summary>忘记旧密钥 / 重复部署如何处理？</summary>
+        <ol class="steps" style="margin-top:8px;">
+          <li><strong>方式 1（已有其他设备绑定）</strong>：打开已绑定的 iPhone / Mac / Windows 版 KIWI →「双端同步」，直接复制配对码或扫码导入新设备即可，无需重置。</li>
+          <li><strong>方式 2（重置并重新初始化）</strong>：登录 Cloudflare 控制台 → <code>Storage &amp; Databases → KV → KIWI_KV</code> 删除键 <code>bootstrap_config_v1</code>（若在环境变量手动设置了 <code>KIWI_AUTH_TOKEN</code>，请先在 Worker <code>Settings → Variables and Secrets</code> 更新或删除），然后刷新本页即可重新一键生成新密钥。</li>
+        </ol>
+      </details>
     </div>
 
     <div id="resultPane" class="hidden">
       <div class="qr-wrap">
         <div class="qr-frame" id="qrMount"></div>
         <div style="font-size:12.5px;color:var(--muted);text-align:center;">
-          用 iPhone 相机 或 KIWI「设置 → 双端同步 → 扫码配对」直接扫描
+          手机端直接扫码 · Windows / Mac 桌面端点击下方主按钮一键自动配对
         </div>
       </div>
       <a class="btn btn-primary" id="openAppBtn" href="#">一键打开本机 KIWI 自动配对</a>
@@ -1384,8 +1391,8 @@ function renderSetupPageHTML(origin, { initialized, source }) {
         <div class="kv-row"><span>E2E</span><code id="outE2E"></code><button class="mini-btn" data-copy="outE2E">复制</button></div>
       </details>
       <ol class="steps">
-        <li>iPhone 扫描上方二维码（或点上方按钮），自动同时绑定双向同步与云端额度。</li>
-        <li>在 Mac / Windows 的 <strong>KIWI Studio</strong> 导入同一配对码，即可点击「一键挂载免挂机钩子」或「零终端授权云端巡检」。</li>
+        <li><strong>Windows / Mac 端</strong>：点击上方「一键打开本机 KIWI 自动配对」直接完成双绑；若浏览器未自动拉起，请回到 KIWI Studio 点「从剪贴板导入配对码」（已自动复制）。</li>
+        <li><strong>iPhone 端</strong>：直接扫描上方二维码，自动同时绑定双向同步与云端额度，随后即可在任一端一键授权云端 Codex 多账号或开启电脑免挂机。</li>
       </ol>
     </div>
 
@@ -1790,12 +1797,14 @@ function renderSetupPageHTML(origin, { initialized, source }) {
         e2eKey: e2e,
         pairingURI
       }, false);
+      $("lockedPane").classList.add("hidden");
+      try { await navigator.clipboard.writeText(pairingURI); } catch {}
       const configured = Object.entries(status.providers || {})
         .filter(([, v]) => v && v.configured)
         .map(([k]) => k);
       showToast(configured.length
-        ? "✓ 校验通过（云端已配置：" + configured.join(", ") + "）· 二维码已本地生成"
-        : "✓ 校验通过 · 配对二维码已本地生成");
+        ? "✓ 校验通过（云端已配置：" + configured.join(", ") + "）· 配对码已自动复制，点击上方按钮或回 KIWI 粘贴即可"
+        : "✓ 校验通过 · 配对码已自动复制，点击上方「一键打开本机 KIWI 自动配对」或回 KIWI 粘贴即可");
     } catch (err) {
       showToast(String(err.message || err), true);
     } finally {
