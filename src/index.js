@@ -94,7 +94,7 @@ function base64ToBytes(b64) {
   return out;
 }
 
-async function deriveQuotaAesKey(passphrase, saltBytes, usages) {
+async function deriveQuotaAesKey(passphrase, saltBytes, usages, hkdfInfo = QUOTA_HKDF_INFO) {
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     "raw",
@@ -108,7 +108,7 @@ async function deriveQuotaAesKey(passphrase, saltBytes, usages) {
       name: "HKDF",
       hash: "SHA-256",
       salt: saltBytes,
-      info: enc.encode(QUOTA_HKDF_INFO)
+      info: enc.encode(hkdfInfo)
     },
     baseKey,
     { name: "AES-GCM", length: 256 },
@@ -138,7 +138,7 @@ export async function encryptQuotaEnvelope(payloadObj, passphrase) {
   };
 }
 
-export async function decryptQuotaEnvelope(envelope, passphrase) {
+export async function decryptQuotaEnvelope(envelope, passphrase, hkdfInfo = QUOTA_HKDF_INFO) {
   if (!passphrase) return null;
   try {
     const salt = base64ToBytes(envelope.salt);
@@ -148,7 +148,7 @@ export async function decryptQuotaEnvelope(envelope, passphrase) {
     const combined = new Uint8Array(ciphertext.length + tag.length);
     combined.set(ciphertext, 0);
     combined.set(tag, ciphertext.length);
-    const key = await deriveQuotaAesKey(passphrase, salt, ["decrypt"]);
+    const key = await deriveQuotaAesKey(passphrase, salt, ["decrypt"], hkdfInfo);
     const plainBuf = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: nonce, tagLength: 128 },
       key,
@@ -1102,11 +1102,11 @@ function resolveEffectiveE2EKey(env, vault, bootstrapE2EKey = "") {
   if (typeof env.KIWI_E2E_KEY === "string" && env.KIWI_E2E_KEY.trim()) {
     return env.KIWI_E2E_KEY.trim();
   }
-  if (vault && typeof vault.e2eKey === "string" && vault.e2eKey.trim()) {
-    return vault.e2eKey.trim();
-  }
   if (typeof bootstrapE2EKey === "string" && bootstrapE2EKey.trim()) {
     return bootstrapE2EKey.trim();
+  }
+  if (vault && typeof vault.e2eKey === "string" && vault.e2eKey.trim()) {
+    return vault.e2eKey.trim();
   }
   return "";
 }
@@ -2017,6 +2017,19 @@ export default {
           createdAt: Math.floor(Date.now() / 1000)
         })
       );
+      // Purge any orphaned ciphertexts left over from a prior key rotation and align headless vault E2E key
+      await env.KIWI_KV.delete(KV_KEY_QUOTA);
+      await env.KIWI_KV.delete(KV_KEY_SYNC);
+      const existingVaultRaw = await env.KIWI_KV.get(KV_KEY_HEADLESS_AUTH);
+      if (existingVaultRaw) {
+        try {
+          const vObj = JSON.parse(existingVaultRaw);
+          if (vObj && typeof vObj === "object" && !Array.isArray(vObj)) {
+            vObj.e2eKey = e2eKey;
+            await env.KIWI_KV.put(KV_KEY_HEADLESS_AUTH, JSON.stringify(vObj));
+          }
+        } catch {}
+      }
       const pairingURI = buildKiwiPairingURI(url.origin, authToken, e2eKey);
       return jsonResponse({
         ok: true,
@@ -2240,6 +2253,40 @@ export default {
       if (!stored) {
         const emptyBody = isSyncRoute ? { empty: true, schemaVersion: 1 } : { accounts: [] };
         return jsonResponse(emptyBody, 200);
+      }
+      // Self-heal orphaned ciphertexts left over from an earlier key rotation when Worker knows its active E2E key
+      try {
+        const parsedStored = JSON.parse(stored);
+        if (isEncryptedEnvelope(parsedStored)) {
+          const vault = isSyncRoute ? null : await loadVaultWithEnvFallback(env);
+          const knownKey = isSyncRoute
+            ? ((typeof env.KIWI_E2E_KEY === "string" && env.KIWI_E2E_KEY.trim()) || authCfg.bootstrapE2EKey || "")
+            : resolveEffectiveE2EKey(env, vault, authCfg.bootstrapE2EKey);
+          if (knownKey) {
+            const expectedInfo = isSyncRoute ? "KIWI-CROSS-SYNC-E2E-V1" : QUOTA_HKDF_INFO;
+            const opened = await decryptQuotaEnvelope(parsedStored, knownKey, expectedInfo);
+            if (!opened) {
+              await env.KIWI_KV.delete(kvKey);
+              if (!isSyncRoute && vault && (
+                (vault.codexAccounts || []).length > 0 ||
+                (vault.claudeAccounts || []).length > 0 ||
+                (vault.antigravityAccounts || []).length > 0 ||
+                Boolean(vault.openRouterKey) ||
+                Boolean(vault.deepSeekKey)
+              )) {
+                await runHeadlessQuotaCron(env, { manualTrigger: true });
+                const regenerated = await env.KIWI_KV.get(KV_KEY_QUOTA);
+                if (regenerated) {
+                  return new Response(regenerated, { status: 200, headers: JSON_HEADERS });
+                }
+              }
+              const emptyBody = isSyncRoute ? { empty: true, schemaVersion: 1 } : { accounts: [] };
+              return jsonResponse(emptyBody, 200);
+            }
+          }
+        }
+      } catch {
+        // pass through non-JSON or legacy payloads
       }
       return new Response(stored, { status: 200, headers: JSON_HEADERS });
     }
