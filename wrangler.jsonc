@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kiwi-quota-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-29",
+  "kv_namespaces": [
+    {
+      "binding": "KIWI_KV"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/15 * * * *"
+    ]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

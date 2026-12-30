@@ -1,0 +1,13 @@
+{
+  "name": "kiwi-quota-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "KIWI personal zero-daemon E2E-encrypted Cloudflare Worker relay with one-click web QR pairing & 7x24 headless AI quota cron",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
