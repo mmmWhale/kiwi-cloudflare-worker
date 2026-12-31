@@ -254,13 +254,185 @@ function isJwtExpired(jwt, leewaySec = 120) {
   return Math.floor(Date.now() / 1000) + leewaySec >= exp;
 }
 
-function planSpecificityRank(label) {
+export function planSpecificityRank(label) {
   if (typeof label !== "string" || !label.trim()) return 0;
   const low = label.trim().toLowerCase();
-  if (low.includes("/") || low.includes("live") || low.includes("sync") || low.includes("remote")) {
-    return low.includes("/") ? 1 : 0;
+  const genericExact = new Set([
+    "google antigravity",
+    "antigravity",
+    "openai codex",
+    "codex",
+    "claude code",
+    "claude",
+    "cursor",
+    "openrouter",
+    "deepseek",
+    "mac 同步",
+    "mac sync",
+    "win 同步",
+    "windows 同步",
+    "lan bridge",
+    "cloudflare cron",
+    "serverless cron",
+    "antigravity (quota unknown)",
+    "codex (quota unknown)",
+    "claude (quota unknown)"
+  ]);
+  if (genericExact.has(low)) return 0;
+  if (
+    low.includes("pro/ultra") ||
+    low.includes("ultra/pro") ||
+    low.includes("free/plus") ||
+    low.includes("plus/free") ||
+    low.includes("/")
+  ) {
+    return 1;
+  }
+  if (
+    low.includes("live") ||
+    low.includes("sync") ||
+    low.includes("remote") ||
+    low.includes("oauth") ||
+    low.includes("quota unknown")
+  ) {
+    return 0;
   }
   return 2;
+}
+
+export function formatCodexPlanLabel(rawPlan) {
+  if (typeof rawPlan !== "string" || !rawPlan.trim()) return "";
+  const trimmed = rawPlan.trim();
+  const low = trimmed.toLowerCase();
+  const table = {
+    free: "Codex Free",
+    go: "Codex Go",
+    plus: "Codex Plus",
+    pro: "Codex Pro",
+    team: "Codex Team",
+    business: "Codex Business",
+    edu: "Codex Edu",
+    enterprise: "Codex Enterprise"
+  };
+  if (table[low]) return table[low];
+  if (low.startsWith("codex")) {
+    const suffix = trimmed.slice(5).trim();
+    if (suffix && table[suffix.toLowerCase()]) return table[suffix.toLowerCase()];
+    return trimmed;
+  }
+  if (planSpecificityRank(trimmed) === 0) return "";
+  return `Codex ${trimmed[0].toUpperCase()}${trimmed.slice(1)}`;
+}
+
+export function extractCodexJwtPlanLabel(jwt) {
+  if (typeof jwt !== "string" || !jwt.trim()) return "";
+  const claims = decodeJwtClaims(jwt.trim());
+  const authClaim =
+    claims["https://api.openai.com/auth"] && typeof claims["https://api.openai.com/auth"] === "object"
+      ? claims["https://api.openai.com/auth"]
+      : {};
+  const raw = String(
+    authClaim.chatgpt_plan_type ||
+      claims.chatgpt_plan_type ||
+      claims.plan_type ||
+      ""
+  ).trim();
+  return formatCodexPlanLabel(raw);
+}
+
+export function inferClaudePlanLabelFromObject(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  const acct = obj.account && typeof obj.account === "object" ? obj.account : {};
+  const org = obj.organization && typeof obj.organization === "object" ? obj.organization : {};
+  const tokens = [
+    org.rate_limit_tier,
+    org.rateLimitTier,
+    obj.rate_limit_tier,
+    obj.rateLimitTier,
+    org.organization_type,
+    org.organizationType,
+    obj.organization_type,
+    obj.organizationType,
+    obj.subscription_type,
+    obj.subscriptionType,
+    org.subscription_type,
+    org.subscriptionType,
+    org.billing_type,
+    org.billingType,
+    obj.billing_type,
+    obj.billingType,
+    obj.plan,
+    obj.tier
+  ]
+    .filter((v) => typeof v === "string" && v.trim())
+    .map((v) => v.trim().toLowerCase());
+  const combined = tokens.join(" ");
+  if (combined.includes("20x")) return "Claude Max 20x";
+  if (combined.includes("5x")) return "Claude Max 5x";
+  if (combined.includes("max") || acct.has_claude_max === true || obj.has_claude_max === true) {
+    return "Claude Max";
+  }
+  if (combined.includes("enterprise")) return "Claude Enterprise";
+  if (combined.includes("team")) return "Claude Team";
+  if (combined.includes("pro") || acct.has_claude_pro === true || obj.has_claude_pro === true) {
+    return "Claude Pro";
+  }
+  if (combined.includes("free")) return "Claude Free";
+  if (
+    typeof acct.has_claude_pro === "boolean" &&
+    acct.has_claude_pro === false &&
+    acct.has_claude_max !== true &&
+    typeof acct.email === "string" &&
+    acct.email.includes("@")
+  ) {
+    return "Claude Free";
+  }
+  return "";
+}
+
+export function normalizeAntigravityTierLabel(rawTier) {
+  if (typeof rawTier !== "string" || !rawTier.trim()) return "";
+  const trimmed = rawTier.trim();
+  const low = trimmed.toLowerCase();
+  if (low.includes("pro/ultra") || low.includes("ultra/pro")) return "Antigravity Pro/Ultra";
+  if (low.includes("free/plus") || low.includes("plus/free")) return "Antigravity Free/Plus";
+  if (low.includes("ultra")) return "Antigravity Google AI Ultra";
+  if (low.includes("team") && (low.includes("premium") || low.includes("pro"))) {
+    return "Antigravity Team Premium";
+  }
+  if (low.includes("team")) return "Antigravity Team Standard";
+  if (low.includes("enterprise")) return "Antigravity Gemini Enterprise";
+  if (low.includes("pay-as-you-go") || low.includes("pay as you go") || low.includes("payg")) {
+    return "Antigravity Pay-As-You-Go";
+  }
+  if (low.includes("plus")) return "Antigravity Google AI Plus";
+  if (low.includes("pro") || low.includes("premium")) return "Antigravity Google AI Pro";
+  if (low.includes("free") || low.includes("starter quota")) return "Antigravity Free";
+  return "";
+}
+
+export function extractAntigravityTierFromLoadCodeAssist(doc) {
+  if (!doc || typeof doc !== "object") return "";
+  const readTierNode = (node) => {
+    if (!node) return "";
+    if (typeof node === "string") return normalizeAntigravityTierLabel(node);
+    if (typeof node === "object") {
+      return (
+        normalizeAntigravityTierLabel(node.name) ||
+        normalizeAntigravityTierLabel(node.displayName) ||
+        normalizeAntigravityTierLabel(node.id) ||
+        normalizeAntigravityTierLabel(node.tierId) ||
+        ""
+      );
+    }
+    return "";
+  };
+  return (
+    readTierNode(doc.paidTier || doc.paid_tier) ||
+    readTierNode(doc.currentTier || doc.current_tier) ||
+    readTierNode(doc.userTier || doc.user_tier) ||
+    normalizeAntigravityTierLabel(doc.planTier || doc.plan_tier || doc.planName || "")
+  );
 }
 
 function canonicalPlatformKey(raw) {
@@ -292,6 +464,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8500) {
 async function sampleCodexHeadless(codexCfg, nowSec) {
   let accessToken = (codexCfg.accessToken || "").trim();
   let refreshToken = (codexCfg.refreshToken || "").trim();
+  let idToken = (codexCfg.idToken || "").trim();
   let accountId = (codexCfg.accountId || "").trim();
   let accountName = (codexCfg.accountName || "").trim();
   let mutated = false;
@@ -322,8 +495,11 @@ async function sampleCodexHeadless(codexCfg, nowSec) {
     if (data.refresh_token && typeof data.refresh_token === "string" && data.refresh_token.trim()) {
       refreshToken = data.refresh_token.trim();
     }
+    if (data.id_token && typeof data.id_token === "string" && data.id_token.trim()) {
+      idToken = data.id_token.trim();
+    }
     const claims = decodeJwtClaims(accessToken);
-    const idClaims = data.id_token ? decodeJwtClaims(data.id_token) : {};
+    const idClaims = idToken ? decodeJwtClaims(idToken) : {};
     const authClaim = claims["https://api.openai.com/auth"] || {};
     const profClaim = claims["https://api.openai.com/profile"] || {};
     accountId = authClaim.chatgpt_account_id || claims.chatgpt_account_id || accountId;
@@ -405,10 +581,18 @@ async function sampleCodexHeadless(codexCfg, nowSec) {
     throw new Error("Codex wham/usage returned no active quota windows");
   }
 
-  const rawPlan = (parsed.plan_type || "").trim();
-  const planLabel = rawPlan
-    ? (rawPlan.toLowerCase().startsWith("codex") ? rawPlan : `Codex ${rawPlan[0].toUpperCase()}${rawPlan.slice(1)}`)
-    : "Codex Live";
+  const rawPlan = String(
+    parsed.plan_type ||
+      (parsed.account && parsed.account.plan_type) ||
+      ""
+  ).trim();
+  const resolvedExactPlan =
+    formatCodexPlanLabel(rawPlan) ||
+    extractCodexJwtPlanLabel(idToken) ||
+    extractCodexJwtPlanLabel(accessToken);
+  const storedPlan =
+    planSpecificityRank(codexCfg.planLabel) > 0 ? String(codexCfg.planLabel).trim() : "";
+  const planLabel = resolvedExactPlan || storedPlan || "Codex Live";
   const resolvedEmail = (
     parsed.email ||
     parsed.account_email ||
@@ -417,9 +601,19 @@ async function sampleCodexHeadless(codexCfg, nowSec) {
     ""
   ).trim();
 
+  if (resolvedExactPlan && codexCfg.planLabel !== resolvedExactPlan) {
+    codexCfg.planLabel = resolvedExactPlan;
+    mutated = true;
+  }
+  if (resolvedEmail && codexCfg.accountName !== resolvedEmail) {
+    codexCfg.accountName = resolvedEmail;
+    mutated = true;
+  }
+
   if (mutated) {
     codexCfg.accessToken = accessToken;
     codexCfg.refreshToken = refreshToken;
+    if (idToken) codexCfg.idToken = idToken;
     codexCfg.accountId = accountId;
     if (resolvedEmail) codexCfg.accountName = resolvedEmail;
   }
@@ -530,17 +724,65 @@ async function sampleClaudeHeadless(claudeCfg, nowSec) {
     throw new Error("Claude oauth/usage returned empty windows");
   }
 
+  const lastProfileCheck = optNumber(claudeCfg.profileCheckedAtSec) || 0;
+  if (
+    planSpecificityRank(claudeCfg.planLabel) < 2 ||
+    !claudeCfg.accountName ||
+    nowSec - lastProfileCheck >= 21600
+  ) {
+    try {
+      const profResp = await fetchWithTimeout(
+        "https://api.anthropic.com/api/oauth/profile",
+        {
+          headers: {
+            "Authorization": `Bearer ${accessToken}`,
+            "anthropic-beta": "oauth-2025-04-20",
+            "Accept": "application/json"
+          }
+        },
+        5000
+      );
+      if (profResp.ok) {
+        const profData = await profResp.json();
+        const detectedPlan = inferClaudePlanLabelFromObject(profData);
+        if (detectedPlan && claudeCfg.planLabel !== detectedPlan) {
+          claudeCfg.planLabel = detectedPlan;
+        }
+        const profEmail = String(
+          (profData && profData.account && profData.account.email) ||
+            (profData && profData.email) ||
+            ""
+        ).trim();
+        if (profEmail && claudeCfg.accountName !== profEmail) {
+          claudeCfg.accountName = profEmail;
+        }
+        claudeCfg.profileCheckedAtSec = nowSec;
+        mutated = true;
+      } else if (profResp.status === 403 || profResp.status === 404) {
+        claudeCfg.profileCheckedAtSec = nowSec;
+        mutated = true;
+      }
+    } catch {
+      // Non-fatal: tokens lacking user:profile scope or transient profile outages must not fail quota sampling
+    }
+  }
+
   if (mutated) {
     claudeCfg.accessToken = accessToken;
     claudeCfg.refreshToken = refreshToken;
     claudeCfg.expiresAtSec = expiresAtSec;
   }
 
+  const effectiveClaudePlan =
+    planSpecificityRank(claudeCfg.planLabel) > 0
+      ? String(claudeCfg.planLabel).trim()
+      : "Claude OAuth Live";
+
   return {
     mutated,
     item: {
       platform: "claudeCode",
-      planLabel: claudeCfg.planLabel || "Claude OAuth Live",
+      planLabel: effectiveClaudePlan,
       usedValue: u5,
       totalLimit: u5 !== null ? 100.0 : null,
       weeklyUsedValue: u7,
@@ -741,6 +983,80 @@ async function sampleAntigravityHeadless(agyCfg, nowSec) {
     throw new Error("Cloud Code quota returned no buckets");
   }
 
+  const lastTierCheck = optNumber(agyCfg.tierCheckedAtSec) || 0;
+  if (planSpecificityRank(agyCfg.planLabel) < 2 || nowSec - lastTierCheck >= 21600) {
+    try {
+      const lcaResp = await fetchWithTimeout(
+        "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${accessToken}`,
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "User-Agent": "antigravity/1.104.0"
+          },
+          body: JSON.stringify({
+            metadata: {
+              ideType: "IDE_UNSPECIFIED",
+              platform: "PLATFORM_UNSPECIFIED",
+              pluginType: "GEMINI"
+            }
+          })
+        },
+        5000
+      );
+      if (lcaResp.ok) {
+        const lcaJson = await lcaResp.json();
+        const exactTier = extractAntigravityTierFromLoadCodeAssist(lcaJson);
+        if (exactTier && agyCfg.planLabel !== exactTier) {
+          agyCfg.planLabel = exactTier;
+        }
+        agyCfg.tierCheckedAtSec = nowSec;
+        mutated = true;
+      } else if (lcaResp.status === 403 || lcaResp.status === 404) {
+        agyCfg.tierCheckedAtSec = nowSec;
+        mutated = true;
+      }
+    } catch {
+      // Non-fatal fallback to structural bucket inference
+    }
+  }
+
+  if (!agyCfg.accountName) {
+    try {
+      const uiResp = await fetchWithTimeout(
+        "https://www.googleapis.com/oauth2/v3/userinfo",
+        {
+          headers: {
+            "Authorization": `Bearer ${accessToken}`,
+            "Accept": "application/json"
+          }
+        },
+        4500
+      );
+      if (uiResp.ok) {
+        const uiJson = await uiResp.json();
+        const email = String((uiJson && uiJson.email) || "").trim();
+        if (email) {
+          agyCfg.accountName = email;
+          mutated = true;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const effectiveAgyPlan =
+    planSpecificityRank(agyCfg.planLabel) >= planSpecificityRank(parsed.plan) && agyCfg.planLabel
+      ? String(agyCfg.planLabel).trim()
+      : parsed.plan;
+  if (planSpecificityRank(effectiveAgyPlan) > planSpecificityRank(agyCfg.planLabel)) {
+    agyCfg.planLabel = effectiveAgyPlan;
+    mutated = true;
+  }
+
   if (mutated) {
     agyCfg.accessToken = accessToken;
     agyCfg.expiresAtSec = expiresAtSec;
@@ -750,7 +1066,7 @@ async function sampleAntigravityHeadless(agyCfg, nowSec) {
     mutated,
     item: {
       platform: "antigravity",
-      planLabel: agyCfg.planLabel || parsed.plan,
+      planLabel: effectiveAgyPlan,
       usedValue: parsed.u5,
       totalLimit: parsed.u5 !== null ? 100.0 : null,
       weeklyUsedValue: parsed.u7,
@@ -888,23 +1204,63 @@ function mergePlatformAccounts(existingAccounts, incomingAccounts) {
 
 function enrichOAuthSlotFromJwt(entry) {
   const out = { ...(entry || {}) };
-  const tok = String(out.idToken || out.accessToken || "").trim();
-  if (tok && (!out.accountName || !out.accountId)) {
-    const claims = decodeJwtClaims(tok);
-    const authClaim = claims["https://api.openai.com/auth"] || {};
-    const profClaim = claims["https://api.openai.com/profile"] || {};
+  const idTok = String(out.idToken || "").trim();
+  const accTok = String(out.accessToken || "").trim();
+  if (idTok || accTok) {
+    const idClaims = idTok ? decodeJwtClaims(idTok) : {};
+    const accClaims = accTok ? decodeJwtClaims(accTok) : {};
+    const idAuth =
+      idClaims["https://api.openai.com/auth"] && typeof idClaims["https://api.openai.com/auth"] === "object"
+        ? idClaims["https://api.openai.com/auth"]
+        : {};
+    const accAuth =
+      accClaims["https://api.openai.com/auth"] && typeof accClaims["https://api.openai.com/auth"] === "object"
+        ? accClaims["https://api.openai.com/auth"]
+        : {};
+    const idProf =
+      idClaims["https://api.openai.com/profile"] && typeof idClaims["https://api.openai.com/profile"] === "object"
+        ? idClaims["https://api.openai.com/profile"]
+        : {};
+    const accProf =
+      accClaims["https://api.openai.com/profile"] && typeof accClaims["https://api.openai.com/profile"] === "object"
+        ? accClaims["https://api.openai.com/profile"]
+        : {};
     if (!out.accountId) {
-      out.accountId = String(authClaim.chatgpt_account_id || claims.chatgpt_account_id || claims.sub || "").trim();
+      out.accountId = String(
+        idAuth.chatgpt_account_id ||
+          accAuth.chatgpt_account_id ||
+          idClaims.chatgpt_account_id ||
+          accClaims.chatgpt_account_id ||
+          idClaims.sub ||
+          accClaims.sub ||
+          ""
+      ).trim();
     }
     if (!out.accountName) {
-      out.accountName = String(claims.email || profClaim.email || "").trim();
+      out.accountName = String(
+        idClaims.email ||
+          idProf.email ||
+          accClaims.email ||
+          accProf.email ||
+          ""
+      ).trim();
+    }
+    if (planSpecificityRank(out.planLabel) < 2) {
+      const jwtPlan = extractCodexJwtPlanLabel(idTok) || extractCodexJwtPlanLabel(accTok);
+      if (jwtPlan) {
+        out.planLabel = jwtPlan;
+      }
     }
   }
   const emailLower = String(out.accountName || "").trim().toLowerCase();
   const acctId = String(out.accountId || "").trim();
   const tokSeed = String(out.refreshToken || out.accessToken || "").trim();
   const fallbackSlot = tokSeed ? `acct_${tokSeed.slice(-10).replace(/[^a-zA-Z0-9]/g, "")}` : "acct_default";
-  out.slotId = String(out.slotId || (emailLower.includes("@") ? emailLower : (acctId || emailLower || fallbackSlot))).trim();
+  if (!out.slotId || (String(out.slotId).startsWith("acct_") && emailLower.includes("@"))) {
+    out.slotId = String(emailLower.includes("@") ? emailLower : (acctId || emailLower || fallbackSlot)).trim();
+  } else {
+    out.slotId = String(out.slotId).trim();
+  }
   return out;
 }
 
@@ -934,7 +1290,12 @@ function normalizeProviderAccountsList(vault, singularKey, pluralKey) {
              (slotLower && xSlot && slotLower === xSlot);
     });
     if (idx >= 0) {
-      dedup[idx] = { ...dedup[idx], ...item };
+      const prev = dedup[idx];
+      const mergedSlot = { ...prev, ...item };
+      if (planSpecificityRank(prev.planLabel) > planSpecificityRank(item.planLabel)) {
+        mergedSlot.planLabel = prev.planLabel;
+      }
+      dedup[idx] = mergedSlot;
     } else {
       dedup.push(item);
     }
@@ -957,7 +1318,12 @@ function upsertProviderAccountSlot(vault, singularKey, pluralKey, incomingObj, n
            (slotLower && xSlot && slotLower === xSlot);
   });
   if (idx >= 0) {
-    list[idx] = { ...list[idx], ...enriched, updatedAt: nowSec };
+    const prev = list[idx];
+    const mergedSlot = { ...prev, ...enriched, updatedAt: nowSec };
+    if (planSpecificityRank(prev.planLabel) > planSpecificityRank(enriched.planLabel)) {
+      mergedSlot.planLabel = prev.planLabel;
+    }
+    list[idx] = mergedSlot;
   } else {
     list.push(enriched);
   }
@@ -995,10 +1361,12 @@ function summarizeProviderStatus(list) {
     count: list.length,
     hint: first ? maskHint(first.refreshToken || first.accessToken || "") : "",
     accountName: first ? (first.accountName || first.accountId || "") : "",
+    planLabel: first ? (first.planLabel || "") : "",
     accounts: list.map((a) => ({
       slotId: a.slotId || "",
       accountId: a.accountId || "",
       accountName: a.accountName || "",
+      planLabel: a.planLabel || "",
       hint: maskHint(a.refreshToken || a.accessToken || ""),
       updatedAt: a.updatedAt || 0
     }))
